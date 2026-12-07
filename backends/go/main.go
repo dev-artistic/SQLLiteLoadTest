@@ -61,6 +61,7 @@ func newPool(addr string, n int) (*pool, error) {
 			InitAddress:       []string{addr},
 			DisableCache:      true,
 			PipelineMultiplex: -1,
+			DisableRetry:      true, // fail fast to 503 like the Rust and Express clients
 		})
 		if err != nil {
 			return nil, err
