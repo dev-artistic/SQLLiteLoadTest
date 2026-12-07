@@ -1,0 +1,22 @@
+# Run output
+results/
+
+# Secrets / local env
+.env
+.env.*
+
+# Build output
+bin/
+dist/
+backends/rust/target/
+node_modules/
+
+# Editors / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+#agents
+AGENTS.md
+CLAUDE.md
