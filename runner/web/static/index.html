@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NoSQL Load Test</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <h1>NoSQL Load Test</h1>
+    <span class="sub">Go · Rust · Express on Valkey</span>
+  </div>
+  <div class="env" id="env">Detecting environment…</div>
+</header>
+
+<main class="layout">
+  <section class="card" id="config-card">
+    <h2>Configure run</h2>
+    <form id="run-form" novalidate>
+      <fieldset>
+        <legend>Backend</legend>
+        <div class="seg" id="backend-seg"></div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Threading</legend>
+        <div class="seg">
+          <label><input type="radio" name="mode" value="single" checked><span>Single-threaded</span></label>
+          <label><input type="radio" name="mode" value="multi"><span>Multi-threaded</span></label>
+        </div>
+        <p class="hint" id="mode-hint"></p>
+      </fieldset>
+
+      <fieldset>
+        <legend>Resource caps</legend>
+        <div class="row2">
+          <label class="field">CPU (cores)
+            <input type="number" name="cpu_limit" id="cpu_limit" min="1" step="1" value="1" required>
+            <small class="hint" id="cpu-hint"></small>
+          </label>
+          <label class="field">Memory (MiB)
+            <input type="number" name="mem_limit_mib" id="mem_limit_mib" min="16" step="1" value="256" required>
+            <small class="hint" id="mem-hint"></small>
+          </label>
+        </div>
+        <small class="err" data-for="cpu_limit"></small>
+        <small class="err" data-for="mem_limit_mib"></small>
+      </fieldset>
+
+      <fieldset>
+        <legend>Operations</legend>
+        <div class="row2">
+          <label class="field">Writes
+            <input type="number" name="writes" min="0" step="1" value="10000">
+            <small class="hint">Each write stores an item with a new UUID and increments the counter</small>
+          </label>
+          <label class="field">Reads
+            <input type="number" name="reads" min="0" step="1" value="10000">
+            <small class="hint">Misses return a mock item; errors never do</small>
+          </label>
+        </div>
+        <label class="field">Read hit % <output id="hit-out">80</output>
+          <input type="range" name="read_hit_pct" min="0" max="100" step="1" value="80">
+          <small class="hint">Share of reads that use an existing id. The rest use random UUIDs.</small>
+        </label>
+        <div class="row2">
+          <label class="field">Concurrent clients
+            <input type="number" name="concurrency" min="1" max="512" step="1" value="32">
+          </label>
+          <label class="field">Payload size
+            <select name="payload_bytes">
+              <option value="256" selected>256 B</option>
+              <option value="4096">4 KB</option>
+              <option value="16384">16 KB</option>
+            </select>
+          </label>
+        </div>
+        <small class="err" data-for="ops"></small>
+        <small class="err" data-for="read_hit_pct"></small>
+        <small class="err" data-for="concurrency"></small>
+      </fieldset>
+
+      <small class="err" data-for="backend"></small>
+      <small class="err" data-for="mode"></small>
+      <small class="err" data-for="_form"></small>
+      <div class="actions">
+        <button type="submit" class="primary" id="execute">Execute</button>
+        <button type="button" class="ghost" id="abort" hidden>Abort</button>
+      </div>
+    </form>
+
+    <div class="db">
+      <h3>Database</h3>
+      <dl id="db-stats"><dt>Keys</dt><dd>–</dd></dl>
+      <button type="button" class="danger" id="clear">Clear database</button>
+      <small class="hint">Uses <code>FLUSHDB ASYNC</code>: Valkey unlinks every key and frees memory in the background. Nothing is overwritten.</small>
+    </div>
+  </section>
+
+  <section class="main-col">
+    <section class="card" id="progress-card" hidden>
+      <div class="progress-head">
+        <h2>Running <span id="run-id" class="mono"></span></h2>
+        <span class="phase" id="phase"></span>
+      </div>
+      <div class="bar"><div class="fill" id="bar-fill"></div></div>
+      <div class="live">
+        <div><span class="k">Done</span><span class="v" id="live-done">0</span></div>
+        <div><span class="k">Ops/s</span><span class="v" id="live-rate">0</span></div>
+        <div><span class="k">CPU % of cap</span><span class="v" id="live-cpu">0</span></div>
+        <div><span class="k">Memory MiB</span><span class="v" id="live-mem">0</span></div>
+        <div><span class="k">Elapsed s</span><span class="v" id="live-elapsed">0</span></div>
+      </div>
+    </section>
+
+    <section class="card" id="result-card" hidden>
+      <div class="result-head">
+        <h2 id="result-title">Result</h2>
+        <span class="badge" id="result-status"></span>
+      </div>
+      <p class="error-msg" id="result-error" hidden></p>
+      <ul class="warnings" id="result-warnings"></ul>
+      <div class="tiles" id="tiles"></div>
+      <div class="charts" id="charts"></div>
+      <div class="tables" id="tables"></div>
+      <p class="files">Saved to <code id="result-path"></code></p>
+    </section>
+
+    <section class="card">
+      <div class="result-head">
+        <h2>History</h2>
+        <button type="button" class="ghost" id="compare" disabled>Compare selected</button>
+      </div>
+      <div class="table-wrap">
+        <table class="history">
+          <thead><tr>
+            <th></th><th>Started</th><th>Backend</th><th>Mode</th><th>CPU / Mem</th><th>W / R</th>
+            <th>Conc.</th><th>Ops/s</th><th>p99 W / R ms</th><th>CPU s</th><th>Peak MiB</th><th>Status</th>
+          </tr></thead>
+          <tbody id="history-body"><tr><td colspan="12" class="empty">No runs yet</td></tr></tbody>
+        </table>
+      </div>
+      <div id="compare-out"></div>
+    </section>
+  </section>
+</main>
+</body>
+</html>

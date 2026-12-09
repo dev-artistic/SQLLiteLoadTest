@@ -1,0 +1,6 @@
+.git
+results
+bin
+backends/rust/target
+backends/express/node_modules
+**/*.log

@@ -1,0 +1,151 @@
+openapi: 3.1.0
+info:
+  title: nosql-load-test backend contract
+  version: 1.0.0
+  description: |
+    Every backend (Go, Rust, Express) implements exactly this API. See AGENTS.md §4.
+
+    Storage in Valkey:
+      - `item:{id}`   JSON string `{"id","data","created_at"}`
+      - `items:count` integer, incremented atomically with every successful create
+
+    Backends must parse and re-serialize JSON on every request (no raw passthrough), must not
+    cache responses, and must build the mock item per request.
+
+    Runtime configuration (environment variables):
+      - `PORT`          listen port (default 8080)
+      - `VALKEY_ADDR`   host:port of Valkey (default 127.0.0.1:6379)
+      - `BENCH_MODE`    `single` | `multi` (default single)
+      - `BENCH_THREADS` worker/thread count in multi mode (default 1)
+    Each worker/thread holds exactly one Valkey connection (AGENTS.md §7 rule 4).
+servers:
+  - url: http://127.0.0.1:8080
+paths:
+  /health:
+    get:
+      summary: Liveness + Valkey reachability (PING)
+      responses:
+        "200":
+          description: Service and Valkey reachable
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { const: ok }
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /items:
+    post:
+      summary: Create an item with a generated UUID v4
+      description: |
+        Atomically `SET item:{id}` and `INCR items:count` (MULTI/EXEC).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateItem"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, count]
+                properties:
+                  id: { $ref: "#/components/schemas/Uuid" }
+                  count:
+                    type: integer
+                    description: Value of `items:count` after this create
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "413":
+          description: Body larger than 65536 bytes
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /items/count:
+    get:
+      summary: Current value of items:count (0 when absent)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [count]
+                properties:
+                  count: { type: integer, minimum: 0 }
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /items/{id}:
+    get:
+      summary: Read an item; return a mock item when the key does not exist
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { $ref: "#/components/schemas/Uuid" }
+      responses:
+        "200":
+          description: |
+            Stored item (`X-Data-Source: db`, `source: "db"`) or, only when the key is absent,
+            a mock item built for this request (`X-Data-Source: mock`, `source: "mock"`).
+            A Valkey error never produces a mock; it produces 503.
+          headers:
+            X-Data-Source:
+              required: true
+              schema: { enum: [db, mock] }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ItemResponse" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+components:
+  schemas:
+    Uuid:
+      type: string
+      description: Canonical lowercase or uppercase 8-4-4-4-12 hex UUID
+      pattern: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    CreateItem:
+      type: object
+      required: [data]
+      properties:
+        data:
+          description: Any JSON value except null
+    ItemResponse:
+      type: object
+      required: [id, data, created_at, source]
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        data:
+          description: Stored data, or `{"mock": true}` for a mock item
+        created_at:
+          type: string
+          format: date-time
+          description: RFC 3339 UTC timestamp (creation time, or response time for a mock)
+        source: { enum: [db, mock] }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+  responses:
+    BadRequest:
+      description: Malformed UUID, invalid JSON, or missing/null `data`
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unavailable:
+      description: Valkey unreachable or returned an error
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
